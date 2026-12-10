@@ -43,6 +43,7 @@ marker `VOIDPALABRA PATCH`:
 | `microStore/.../PosixFileSystem.h` | `O_BINARY` on `open()` | text mode rewrote `0x0A` and stopped at `0x1A`: key files came back corrupted depending on their random bytes |
 | `microReticulum/.../Resource.h/.cpp` | `const Link& Resource::link() const` | the resource-concluded callback gets only the Resource, which exposed no link |
 | `microReticulum/.../Transport.cpp` | release `_jobs_running` around the resource-watchdog pump | a watchdog that re-requests a lost part sends, and `Transport::outbound` spin-waits for `_jobs_running`, forever on one thread: a hang under packet loss |
+| `microReticulum/.../Identity.cpp` | remember a destination again when its announce data changed | announce handlers get the remembered app data, not the packet's, and a known destination was never re-remembered: a changed announce was heard with its first data for ever (Click LaFont Studio, 2026-11-25; test `reticulum_announce_data`) |
 
 ## Worked around outside the vendored code
 

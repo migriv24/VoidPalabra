@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 # VERSION is the number void.json publishes; keeping it here means the manifest
 # reports something the build actually knows rather than a claim only a JSON file
-# makes. 0.1.0 is the first public release: four rungs built, no C ABI yet, and
-# no stable API promise.
-project(voidpalabra VERSION 0.1.0 LANGUAGES CXX C) # C for the vendored cJSON
+# makes. 0.1.0 was the first public release; 0.2.0 (2026-12-04) adds replicas, the
+# sync protocol, reconciliation and Reticulum. Still no C ABI, and no stable API
+# promise.
+project(voidpalabra VERSION 0.2.0 LANGUAGES CXX C) # C for the vendored cJSON
 
 # ── Consumed two ways, and both must work ───────────────────────────────────
 #
@@ -67,6 +68,7 @@ add_library(voidpalabra STATIC
   src/crdt/replica.cpp
   src/crdt/anomaly.cpp
   src/crdt/provenance.cpp
+  src/crdt/atoms.cpp
   src/store/chunk.cpp
   src/store/blocks.cpp
   src/store/container.cpp
@@ -76,6 +78,7 @@ add_library(voidpalabra STATIC
   src/sync/export.cpp
   src/sync/wire.cpp
   src/sync/session.cpp
+  src/sync/reconcile.cpp
   src/archive/archive.cpp
   src/archive/miga.cpp
 )
@@ -266,6 +269,14 @@ endif()
 add_test(NAME sync COMMAND voidpalabra_sync_test)
 set_tests_properties(sync PROPERTIES TIMEOUT 600)
 
+add_executable(voidpalabra_reconcile_test tests/reconcile_test.cpp)
+target_include_directories(voidpalabra_reconcile_test PRIVATE vendor)
+target_link_libraries(voidpalabra_reconcile_test PRIVATE voidpalabra)
+if(NOT MSVC)
+  target_compile_options(voidpalabra_reconcile_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME reconcile COMMAND voidpalabra_reconcile_test)
+
 add_executable(voidpalabra_utterance_test tests/utterance_test.cpp)
 target_include_directories(voidpalabra_utterance_test PRIVATE vendor)
 target_link_libraries(voidpalabra_utterance_test PRIVATE voidpalabra)
@@ -367,6 +378,7 @@ if(VOIDPALABRA_RETICULUM AND VOIDPALABRA_BUILD_TESTS)
     add_test(NAME reticulum_vectors COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> vectors)
     add_test(NAME reticulum_interop_py_server COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> py-echo)
     add_test(NAME reticulum_interop_cpp_server COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> cpp-echo)
+    add_test(NAME reticulum_announce_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> announce-data)
     add_test(NAME reticulum_sync COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> sync)
     add_test(NAME reticulum_big_py COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> big-py)
     add_test(NAME reticulum_big_cpp COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reticulum/interop.py $<TARGET_FILE:voidpalabra_rns_peer> big-cpp)

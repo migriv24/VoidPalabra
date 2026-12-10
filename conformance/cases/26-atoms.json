@@ -1,0 +1,113 @@
+{
+	"kind":	"atoms",
+	"about":	"§11.10.1 — a document as its atoms: the ids two peers range over, and the name of the set",
+	"cases":	[{
+			"name":	"a document with nothing in it has no atoms",
+			"in":	{
+				"palabra":	1
+			},
+			"out":	"none|c8de65584654d2cf9a8406f19a732a184068e3ab54459be5f3a6acba5730681a"
+		}, {
+			"name":	"an empty map carries no atom: the same state as nothing",
+			"in":	{
+				"palabra":	1,
+				"mantles":	{
+				},
+				"glyphs":	{
+				}
+			},
+			"out":	"none|c8de65584654d2cf9a8406f19a732a184068e3ab54459be5f3a6acba5730681a"
+		}, {
+			"name":	"a state with a rune, a tag, an edge and a declaration, enriched with the fixed mint",
+			"in":	{
+				"mantles":	[{
+						"id":	"m",
+						"name":	"notes",
+						"runes":	[{
+								"spirit":	{
+									"id":	"x",
+									"name":	"first"
+								},
+								"glyph":	"text",
+								"content":	{
+									"body":	"hello"
+								},
+								"tags":	["pinned"]
+							}, {
+								"spirit":	{
+									"id":	"y",
+									"name":	"second"
+								},
+								"glyph":	"text",
+								"content":	{
+								}
+							}],
+						"layout":	{
+							"edges":	[{
+									"from":	"first",
+									"to":	"second"
+								}]
+						}
+					}],
+				"glyphs":	{
+					"text":	{
+						"kind":	"record",
+						"fields":	{
+							"body":	"string"
+						}
+					}
+				}
+			},
+			"out":	"0884c09abfa5a64486eeffdfa4616aec5f861659ce74da849d88242f6c6db6c2,0a411e654ea6600f0a88c4a0fceeae682724a99192ba96fc78c24416a0ff1b87,0bfe2a36e80541e51e18bff427e50a56c647b3dd14f4e8f512d71300bb0ce28c,15b36cc561108144562c522a6dcbe6baacc83a180600bfc5dfa6e40a4973e006,15cca54e764ec51ad443ea39291920cdac35752a8b12adcf577dbebd00c79e08,1fec438560e1160a1f0060ce60da978336babb0386f643c12eeacc01d5a8a1bc,2068e35deb2b48fbfa626ce93e8439bccccc74ce97e4602e9e30d646e4696599,22a2930dcadafec84ce2762103cb7b507788090b8aa51e2104b99e822c4d3327,26af8b0b9135d96485c4d8c3acadcf1d6fd4f010b2790a12aef6a9f7fcde7200,2ac992bb7275d8764b0ccb545cec8568b5e2ceb45ee4d142c39ae53f8c7f313d,2dfe7ac98118547149e11b381a4fd65e6e9c712f142ec28f5f5f3c01f4235c04,33d6208cac12d794f9324f4dcd054023e9dbb97610f01e8f589083fbdba31644,3c69f8ec3c28b83e730200b69e6953af21e87856a7f1c231f46efc96646ce62b,4a3240a9c359630e9419609859fdefbc5ed6601cfa140fc2c789d61ffe192256,4d1a7d83308123d85f38ca45c0f6002934cc3682a8bc803f10917f27237ee900,5a783010c53acff9f51bc785374ecb03c439413efd4149fb54e61b49d2aee0de,77128ebbba168439375d088a943fa9f89e3de5c1bffdaa9c2e4d7915c52fa5a4,81bb6a0f5d69abd766dd866c7c99760675939e07e49b8c973ba63b521831a8d0,89dff83e319118ae78900577d653f221892f19c595bccc400aa791a630323f86,9153addc03f2c2710e82ec9bfebe7de61ba0a1d8b80803cad769451fe9f5408d,944e54fac0101ad0984e95ec279d11b951d99f357396f5e4983c3ce69471a641,aa107ba5d8837e342079ee6d584864b688efc62785f3650872802f5cb0cb6f09,b6031f90557c17f324347ffcc1ed032ec444e71ea3af427ef67b2774cfd90e8c,b88c9dc8820bfbe4e925c3a7e8fa5b713551296176e40e6a9bda5d7abc679c83,c1f66b6e28e6807268b01aad1b786434fa45f428337bec79fd56068744a41e87,d0b866f8ce0947d097b54647fd5e8f98326ea51fbd5390e4827f1a877d75bf3a,d623036be2caf75c66dbcbbbc4b3c1b93f5c3a1437adfa847488f4340939be54,deffd1380939d883bc119a21baab091e0480939a99ab8a9042fd92995f17ba50|df1d9724e7d952a4fc15204302c2d76d9f9e0742ea21e3593d1a3ac140af6994"
+		}, {
+			"name":	"retirements are atoms too",
+			"in":	{
+				"palabra":	1,
+				"mantles":	{
+					"notes":	{
+						"present":	{
+							"a":	{
+								"t_0002":	""
+							},
+							"r":	["t_0001"]
+						},
+						"runes":	{
+							"x":	{
+								"present":	{
+									"a":	{
+									},
+									"r":	["t_0003"]
+								}
+							}
+						}
+					}
+				}
+			},
+			"out":	"2181ca8d9295850c7a407d7ce06a1d22d5c461145f087b2a33c30ba61372f0d2,9bd447909ff23a8748166a657816278b9d19b78e834b2a932219a9ecd37ec452,d0eeb53fc4f4f118063eb50613270377c57ecc3b811f26de7227867d1638a244|2c1dda994b28a42bc14ebe73dcd430de87dcac6218875a20b622a7eb204b9c91"
+		}, {
+			"name":	"the same atoms written another way: the same ids and the same name",
+			"in":	{
+				"palabra":	1,
+				"mantles":	{
+					"notes":	{
+						"runes":	{
+							"x":	{
+								"present":	{
+									"r":	["t_0003", "t_0003"],
+									"a":	{
+									}
+								}
+							}
+						},
+						"present":	{
+							"r":	["t_0001"],
+							"a":	{
+								"t_0002":	""
+							}
+						}
+					}
+				}
+			},
+			"out":	"2181ca8d9295850c7a407d7ce06a1d22d5c461145f087b2a33c30ba61372f0d2,9bd447909ff23a8748166a657816278b9d19b78e834b2a932219a9ecd37ec452,d0eeb53fc4f4f118063eb50613270377c57ecc3b811f26de7227867d1638a244|2c1dda994b28a42bc14ebe73dcd430de87dcac6218875a20b622a7eb204b9c91"
+		}]
+}

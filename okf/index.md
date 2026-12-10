@@ -22,7 +22,8 @@ breaks that no device broke, and what a document names that it does not hold —
 and the [sync session](/concepts/sync-session.md) on 2026-09-19, the pure state machine two
 peers run to converge, and [concurrent structure](/concepts/concurrent-structure.md) on
 2026-09-20 — why two people rewriting one graph, tree or booking sheet need no
-coordination if their changes have disjoint footprints. The first four name **state**; the
+coordination if their changes have disjoint footprints. And on 2026-12-04, [reconciliation](/concepts/reconciliation.md):
+range fingerprints over a document's atoms, so two peers move only what one lacks. The first four name **state**; the
 next three name **change**; the replica is what keeps a device's state between
 exchanges.
 

@@ -16,7 +16,9 @@
 #include "cJSON.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -33,11 +35,19 @@ namespace {
 int g_checks = 0;
 std::vector<std::string> g_failures;
 const char* g_current = "";
+/* Every scenario runs twice: once with whole-state exchange, once with
+ * reconciliation (SPEC §11.10). The guarantees are the same; only the bytes differ. */
+bool g_ranges = false;
 
 void check(bool ok, const std::string& what) {
     ++g_checks;
-    if (!ok) g_failures.push_back(std::string(g_current) + ": " + what);
+    if (!ok) g_failures.push_back(std::string(g_ranges ? "[ranges] " : "[whole] ") + g_current + ": " + what);
 }
+
+struct Link;
+/* Frames that announce a changed state: the state itself, or the opening of a
+ * reconciliation (replies within an exchange are not counted). */
+int openers(const Link& l);
 
 struct Json {
     cJSON* p;
@@ -46,6 +56,22 @@ struct Json {
     Json(const Json&) = delete;
     Json& operator=(const Json&) = delete;
 };
+
+std::string hex_text(const std::string& raw) {
+    static const char* d = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : raw) { out += d[c >> 4]; out += d[c & 0xF]; }
+    return out;
+}
+
+/* Does `hay` carry `text` in either form it can take on the wire or in an enriched
+ * document? Register values are stored as the hex of their canonical bytes, so a
+ * search for the plain text alone can never find a value: until 2026-12-04 three
+ * privacy checks in this file searched only for the plain text, and so could not
+ * have failed. */
+bool carries(const std::string& hay, const std::string& text) {
+    return hay.find(text) != std::string::npos || hay.find(hex_text(text)) != std::string::npos;
+}
 
 std::string printed(const cJSON* v) {
     char* s = cJSON_PrintUnformatted(const_cast<cJSON*>(v));
@@ -87,6 +113,7 @@ struct Device {
             return true;
         };
         h.fetch = fetch;
+        h.offer_ranges = g_ranges;
         return h;
     }
 
@@ -130,8 +157,18 @@ struct Link {
     std::vector<Packet> to_a, to_b;
     bool up = true;
     std::uint64_t sent_frames = 0;
+    std::uint64_t sent_bytes = 0;
     std::map<Kind, int> sent_by_kind;
+    int openings = 0;  // range messages that open an exchange
 };
+
+int openers(const Link& l) {
+    if (!g_ranges) {
+        auto it = l.sent_by_kind.find(Kind::doc);
+        return it == l.sent_by_kind.end() ? 0 : it->second;
+    }
+    return l.openings;
+}
 
 struct Net {
     std::mt19937 rng;
@@ -163,8 +200,14 @@ struct Net {
         (from_a ? l.a : l.b)->absorb(s);
         for (const std::string& f : s.send) {
             ++l.sent_frames;
+            l.sent_bytes += f.size();
             Message m;
-            if (decode_frame(f, m, Limits{})) ++l.sent_by_kind[m.kind];
+            if (decode_frame(f, m, Limits{})) {
+                ++l.sent_by_kind[m.kind];
+                reconcile::Message rm;
+                if (m.kind == Kind::range && reconcile::decode(m.payload, rm) && reconcile::is_open(rm))
+                    ++l.openings;
+            }
             if (!l.up || roll() < c.drop) continue;
             int copies = roll() < c.duplicate ? 2 : 1;
             for (int k = 0; k < copies; ++k) {
@@ -357,16 +400,23 @@ void two_peers_converge_and_then_go_quiet() {
     check(a.count(Event::Type::peer_identified) == 1 && b.count(Event::Type::merged) >= 1,
           "each identified the other and merged");
 
-    int docs_before = l.sent_by_kind[Kind::doc];
+    check(l.at_a->reconciling() == g_ranges && l.at_b->reconciling() == g_ranges,
+          "both sides agree on the mode");
+    auto state_frames = [&] {
+        return l.sent_by_kind[Kind::doc] + l.sent_by_kind[Kind::range] + l.sent_by_kind[Kind::delta] +
+               l.sent_by_kind[Kind::need];
+    };
+    int docs_before = openers(l);
+    int states_before = state_frames();
     net.run(60000);
-    check(l.sent_by_kind[Kind::doc] == docs_before,
+    check(state_frames() == states_before,
           "a minute of idleness sends no state — only keepalives");
     check(l.at_a->is_open() && l.at_b->is_open(), "and the keepalives kept the session open");
 
     a.observe(doc_json({rune_json("a1", "from-a", "{\"body\":\"one, edited\"}"),
                         rune_json("b1", "from-b", "{\"body\":\"two\"}")}));
     net.step(100);
-    check(l.sent_by_kind[Kind::doc] == docs_before + 1, "a local change goes out on the next tick");
+    check(openers(l) == docs_before + 1, "a local change goes out on the next tick");
     check(net.settle(5000) && a.shown() == b.shown(), "and arrives");
 }
 
@@ -448,8 +498,9 @@ void a_private_rune_never_leaves_in_any_form() {
     check(net.settle(30000), "settled");
     std::string seen = printed(b.replica.doc().root);
     check(seen.find("secret_1") == std::string::npos, "the private rune's id never arrived");
-    check(seen.find("TOP-SECRET") == std::string::npos, "nor its content");
-    check(seen.find("diary") == std::string::npos, "nor its name, which a link would have carried");
+    check(!carries(seen, "TOP-SECRET"), "nor its content");
+    check(!carries(seen, "diary"), "nor its name, which a link would have carried");
+    check(carries(seen, "hello"), "(the search does find a value that did arrive)");
     check(seen.find("public_1") != std::string::npos, "while the shared rune did arrive");
 
     /* Asking for the private file directly — as a curious peer could, knowing the
@@ -509,7 +560,7 @@ void a_deletion_of_a_now_private_rune_still_travels() {
     Doc f = b.replica.flatten();
     std::string seen = printed(f.root);
     check(seen.find("\"id\":\"r\"") == std::string::npos, "the deletion reached b");
-    check(printed(b.replica.doc().root).find("PRIVATE EDIT") == std::string::npos,
+    check(!carries(printed(b.replica.doc().root), "PRIVATE EDIT"),
           "and the private edit made before it did not");
 }
 
@@ -842,7 +893,7 @@ void a_burst_of_changes_leaves_as_few_states() {
     Net net(21);
     Link& l = net.connect(a, b, a.host(), b.host(), t);
     check(net.settle(10000), "settles");
-    int before = l.sent_by_kind[Kind::doc];
+    int before = openers(l);
 
     /* A reducer stepping every 10 ms for two seconds: 200 changes. */
     for (int i = 0; i < 200; ++i) {
@@ -850,7 +901,7 @@ void a_burst_of_changes_leaves_as_few_states() {
         net.step(10);
     }
     check(net.settle(10000), "settles after the burst");
-    int sent = l.sent_by_kind[Kind::doc] - before;
+    int sent = openers(l) - before;
     check(sent <= 25, "about one state per 100 ms, not one per change (sent " + std::to_string(sent) + ")");
     check(a.shown() == b.shown(), "and the last state is the one that arrived");
 }
@@ -882,30 +933,178 @@ void cautious_mode_can_be_turned_off_on_a_live_link() {
     check(l.at_b->content_state(addr2) == ContentState::deferred, "and turning it back on defers the next one");
 }
 
-int main() {
-    a_frame_round_trips();
-    a_bad_frame_is_refused_before_it_is_believed();
-    two_peers_converge_and_then_go_quiet();
-    a_deletion_travels_through_the_protocol();
-    a_mesh_converges_under_loss_duplication_reordering_and_partition();
-    a_private_rune_never_leaves_in_any_form();
-    a_name_shared_by_a_private_rune_is_not_linked();
-    a_deletion_of_a_now_private_rune_still_travels();
-    a_file_follows_its_rune_across_a_lossy_link();
-    wrong_bytes_are_refused_and_the_file_is_asked_for_again();
-    cautious_mode_knows_about_a_file_without_fetching_it();
-    a_file_nobody_asked_for_is_refused();
-    presence_is_newest_first_expires_and_never_versions();
-    a_peer_with_this_replicas_id_is_refused();
-    every_wait_ends();
-    a_restarted_peer_is_sent_the_state_again();
-    signatures_plug_in_through_the_hooks();
-    a_refused_state_is_not_resent_until_it_changes();
-    a_stream_is_reassembled_however_the_socket_splits_it();
-    a_bad_stream_breaks_at_once_and_stays_broken();
-    a_link_that_dies_is_replaced_and_nothing_is_lost();
-    a_burst_of_changes_leaves_as_few_states();
-    cautious_mode_can_be_turned_off_on_a_live_link();
+
+/* ── reconciliation (SPEC §11.10) ────────────────────────────────────────── */
+
+void an_older_peer_is_spoken_to_in_whole_states() {
+    g_current = "an_older_peer_is_spoken_to_in_whole_states";
+    Device a("sync-device-A-0030"), b("sync-device-B-0030");
+    a.observe(doc_json({rune_json("a1", "a1", "{\"body\":\"one\"}")}));
+    b.observe(doc_json({rune_json("b1", "b1", "{\"body\":\"two\"}")}));
+    Host ha = a.host(), hb = b.host();
+    ha.offer_ranges = true;
+    hb.offer_ranges = false;  // a build from before reconciliation
+    Net net(30);
+    Link& l = net.connect(a, b, ha, hb);
+    check(net.settle(10000), "settled");
+    check(a.shown() == b.shown(), "converged");
+    check(!l.at_a->reconciling() && !l.at_b->reconciling(), "in whole states, because only one side offered ranges");
+    check(l.sent_by_kind[Kind::range] == 0 && l.sent_by_kind[Kind::delta] == 0, "and nothing the older peer cannot read was sent");
+}
+
+std::string big_document(int runes, const std::string& edited_body) {
+    std::vector<std::string> rs;
+    for (int i = 0; i < runes; ++i) {
+        std::string body = i == 7 ? edited_body
+                                  : "rune " + std::to_string(i) + " says something of about this length, as notes do";
+        rs.push_back(rune_json("r" + std::to_string(i), "note-" + std::to_string(i), "{\"body\":\"" + body + "\"}"));
+    }
+    return doc_json(rs);
+}
+
+/* Void Hormiga measured it on 2026-10-05: a one-field edit to a 600 KB database
+ * sent 600 KB. This is that measurement, in both modes. */
+void one_edit_to_a_large_document_moves_only_what_changed() {
+    g_current = "one_edit_to_a_large_document_moves_only_what_changed";
+    Device a("sync-device-A-0031"), b("sync-device-B-0031");
+    const int runes = 1500;
+    a.observe(big_document(runes, "before"));
+    Net net(31);
+    Link& l = net.connect(a, b, a.host(), b.host());
+    check(net.settle(120000), "the first sync settles");
+    std::size_t whole = 0;
+    {
+        Doc exp = exportable(a.replica.doc(), share_everything());
+        char* t = cJSON_PrintUnformatted(exp.root);
+        whole = std::strlen(t);
+        cJSON_free(t);
+    }
+    std::uint64_t before = l.sent_bytes;
+    a.observe(big_document(runes, "after"));
+    check(net.settle(30000), "the edit settles");
+    check(a.shown() == b.shown(), "and arrived");
+    std::uint64_t moved = l.sent_bytes - before;
+    std::printf("  [%s] one field edited in %d runes: %llu bytes on the wire (the shareable state is %zu bytes)\n",
+                g_ranges ? "ranges" : "whole ", runes, static_cast<unsigned long long>(moved), whole);
+    if (g_ranges) check(moved < whole / 50, "reconciliation moves under 2% of the state for a one-field edit");
+    else check(moved > whole, "whole-state exchange moves the whole state (the baseline)");
+}
+
+/* Two devices may share different things: a withholds a rune that b shares. Whole-
+ * state exchange never minded, because an ack means "I merged yours". Ranges compare
+ * SETS, so without care a's set would lack what b's holds and the two would never
+ * agree; with the wrong care, a's fingerprints would reveal what a withholds. */
+void devices_that_share_different_things_still_settle() {
+    g_current = "devices_that_share_different_things_still_settle";
+    Device a("sync-device-A-0032"), b("sync-device-B-0032");
+    b.observe(doc_json({rune_json("x", "x", "{\"body\":\"from b\"}"),
+                        rune_json("y", "y", "{\"body\":\"shared\"}")}));
+    ExportSet a_withholds_x = [](const std::string&, const std::string& rune) { return rune != "x"; };
+    Net net(32);
+    Link& l = net.connect(a, b, a.host(a_withholds_x), b.host());
+    check(net.settle(20000), "settles although the two share different things");
+    check(a.shown() == b.shown(), "and a holds what b shared");
+
+    std::string seen;
+    l.to_b.clear();
+    a.observe(doc_json({rune_json("x", "x", "{\"body\":\"PRIVATE EDIT\"}"),
+                        rune_json("y", "y", "{\"body\":\"shared, edited\"}")}));
+    for (int i = 0; i < 200; ++i) {
+        net.step(100);
+        for (const Packet& p : l.to_b) seen += p.frame;
+        if (net.quiet()) break;
+    }
+    check(net.quiet(), "and settles again after a edits both");
+    check(!carries(seen, "PRIVATE EDIT") && !carries(printed(b.replica.doc().root), "PRIVATE EDIT"),
+          "a's edit to the rune it withholds never left");
+    check(carries(printed(b.replica.flatten().root), "shared, edited"), "while the shared edit arrived");
+}
+
+void a_bad_range_or_need_is_refused_and_nothing_moves() {
+    g_current = "a_bad_range_or_need_is_refused_and_nothing_moves";
+    Device a("sync-device-A-0033"), b("sync-device-B-0033");
+    a.observe(doc_json({rune_json("x", "x", "{}")}));
+    Net net(33);
+    Link& l = net.connect(a, b, a.host(), b.host());
+    check(net.settle(10000), "settled");
+    std::uint64_t rev = b.replica.revision();
+    std::size_t refused = b.count(Event::Type::message_refused);
+
+    Message bad;
+    bad.kind = Kind::range;
+    bad.from = a.replica.id();
+    bad.session = "x";
+    bad.payload = "not a range message";
+    b.absorb(l.at_b->receive(encode_frame(bad), net.now));
+    check(b.count(Event::Type::message_refused) == refused + 1, "a range message that does not decode is refused");
+
+    Message need = bad;
+    need.kind = Kind::need;
+    need.payload = std::string(31, 'x');
+    Message out;
+    check(!decode_frame(encode_frame(need), out, Limits{}), "a need that is not whole ids is refused at the frame");
+    Limits few;
+    few.max_need = 1;
+    need.payload = std::string(64, 'x');
+    check(!decode_frame(encode_frame(need), out, few), "and one past max_need");
+
+    Message delta = bad;
+    delta.kind = Kind::delta;
+    delta.payload = "{\"palabra\":1,\"mantles\":{\"m\":{\"present\":7}}}";
+    b.absorb(l.at_b->receive(encode_frame(delta), net.now));
+    check(b.count(Event::Type::merge_refused) == 1, "a delta that fails validation is refused whole");
+    check(b.replica.revision() == rev, "and the replica never moved");
+}
+
+const char* g_only = nullptr;  // run only scenarios whose name contains this
+
+void timed(const char* name, void (*f)()) {
+    if (g_only && !std::strstr(name, g_only)) return;
+    auto t0 = std::chrono::steady_clock::now();
+    f();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (ms > 2000) std::printf("  [%s %lld ms] %s\n", g_ranges ? "ranges" : "whole", static_cast<long long>(ms), name);
+}
+
+void run_every_scenario() {
+    timed("a_frame_round_trips", a_frame_round_trips);
+    timed("a_bad_frame_is_refused_before_it_is_believed", a_bad_frame_is_refused_before_it_is_believed);
+    timed("two_peers_converge_and_then_go_quiet", two_peers_converge_and_then_go_quiet);
+    timed("a_deletion_travels_through_the_protocol", a_deletion_travels_through_the_protocol);
+    timed("a_mesh_converges_under_loss_duplication_reordering_and_partition", a_mesh_converges_under_loss_duplication_reordering_and_partition);
+    timed("a_private_rune_never_leaves_in_any_form", a_private_rune_never_leaves_in_any_form);
+    timed("a_name_shared_by_a_private_rune_is_not_linked", a_name_shared_by_a_private_rune_is_not_linked);
+    timed("a_deletion_of_a_now_private_rune_still_travels", a_deletion_of_a_now_private_rune_still_travels);
+    timed("a_file_follows_its_rune_across_a_lossy_link", a_file_follows_its_rune_across_a_lossy_link);
+    timed("wrong_bytes_are_refused_and_the_file_is_asked_for_again", wrong_bytes_are_refused_and_the_file_is_asked_for_again);
+    timed("cautious_mode_knows_about_a_file_without_fetching_it", cautious_mode_knows_about_a_file_without_fetching_it);
+    timed("a_file_nobody_asked_for_is_refused", a_file_nobody_asked_for_is_refused);
+    timed("presence_is_newest_first_expires_and_never_versions", presence_is_newest_first_expires_and_never_versions);
+    timed("a_peer_with_this_replicas_id_is_refused", a_peer_with_this_replicas_id_is_refused);
+    timed("every_wait_ends", every_wait_ends);
+    timed("a_restarted_peer_is_sent_the_state_again", a_restarted_peer_is_sent_the_state_again);
+    timed("signatures_plug_in_through_the_hooks", signatures_plug_in_through_the_hooks);
+    timed("a_refused_state_is_not_resent_until_it_changes", a_refused_state_is_not_resent_until_it_changes);
+    timed("a_stream_is_reassembled_however_the_socket_splits_it", a_stream_is_reassembled_however_the_socket_splits_it);
+    timed("a_bad_stream_breaks_at_once_and_stays_broken", a_bad_stream_breaks_at_once_and_stays_broken);
+    timed("a_link_that_dies_is_replaced_and_nothing_is_lost", a_link_that_dies_is_replaced_and_nothing_is_lost);
+    timed("a_burst_of_changes_leaves_as_few_states", a_burst_of_changes_leaves_as_few_states);
+    timed("cautious_mode_can_be_turned_off_on_a_live_link", cautious_mode_can_be_turned_off_on_a_live_link);
+
+}
+
+int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1) g_only = argv[1];
+    g_ranges = false;
+    run_every_scenario();
+    timed("one_edit_to_a_large_document_moves_only_what_changed", one_edit_to_a_large_document_moves_only_what_changed);
+    g_ranges = true;
+    run_every_scenario();
+    timed("one_edit_to_a_large_document_moves_only_what_changed", one_edit_to_a_large_document_moves_only_what_changed);
+    timed("an_older_peer_is_spoken_to_in_whole_states", an_older_peer_is_spoken_to_in_whole_states);
+    timed("devices_that_share_different_things_still_settle", devices_that_share_different_things_still_settle);
+    timed("a_bad_range_or_need_is_refused_and_nothing_moves", a_bad_range_or_need_is_refused_and_nothing_moves);
 
     std::printf("sync: %d checks", g_checks);
     if (g_failures.empty()) {

@@ -435,6 +435,33 @@ the proposed fix: [canonical form](/concepts/canonical-form.md).
 
 ---
 
+## 11. Effects and invariants under partition — **added 2026-12-04**, reading from Latin-OS
+
+Added at Latin-OS's suggestion (its messages of 2026-10-09), and **asserted, not
+fetched here**: what follows records their reading and our application of it.
+
+- **Optimistic replication** (Saito and Shapiro, ACM Computing Surveys 2005) is the
+  common root: replicas diverge and are reconciled later. Palabra is one of its
+  state-based branches.
+- **Explicit consistency** (Indigo; Balegas et al., EuroSys 2015) preserves an
+  invariant without coordination through **reservations**: each replica holds a share of
+  the right to act and spends only its share. The numeric case is the **bounded counter**
+  (Balegas et al., SRDS 2015): rights `R[i][j]` and decrements `D[i]` joined by
+  pointwise maximum.
+- **Join decomposition** (Enes, Almeida, Baquero and Leitão, ICDE 2019): every element of
+  a δ-state CRDT is the join of its join-irreducibles, uniquely. Palabra's atoms
+  ([reconciliation](/concepts/reconciliation.md)) are exactly these.
+
+**What it means for Palabra.** A bounded counter needs no new kind of join. It is a map
+of single-writer cells whose values only grow, read with `Max`, and expressible today.
+What no join can do is *prevent* a resource from being held twice under partition; it
+can only show it. So a field that names a holder must keep the `Conflict` default, never
+`Latest` or `Pick`, which would hide a double spend. Enforcing "spend only your share"
+is the honest device's job until authored deltas let every member check it
+([open questions](/design/open-questions.md) §6.2).
+
+---
+
 # Sources
 
 - [A Categorical Theory of Patches — Mimram & Di Giusto](https://arxiv.org/abs/1311.3903) ([PDF](https://www.lix.polytechnique.fr/~smimram/docs/mimram_ctp.pdf))
@@ -450,4 +477,7 @@ the proposed fix: [canonical form](/concepts/canonical-form.md).
 - [Dilworth's theorem](https://en.wikipedia.org/wiki/Dilworth%27s_theorem) · [Order dimension (Dushnik–Miller)](https://en.wikipedia.org/wiki/Order_dimension) — §3.2; width is computable, dimension is vocabulary
 - [Alexandrov topology](https://en.wikipedia.org/wiki/Alexandrov_topology) — §9; cuts as open sets
 - [Elementary Applied Topology — Ghrist](https://www2.math.upenn.edu/~ghrist/notes.html) — §9; the readable entry point for sheaves as data fusion
+- [Optimistic Replication — Saito & Shapiro, ACM Computing Surveys 2005](https://doi.org/10.1145/1057977.1057980) — §11
+- [Putting Consistency Back into Eventual Consistency (Indigo) — Balegas et al., EuroSys 2015](https://doi.org/10.1145/2741948.2741972) · Extending Eventually Consistent Cloud Databases for Enforcing Numeric Invariants (bounded counter) — Balegas et al., SRDS 2015 — §11
+- [Efficient Synchronization of State-based CRDTs (join decomposition) — Enes, Almeida, Baquero & Leitão, ICDE 2019](https://arxiv.org/abs/1803.02750) — §11 and [reconciliation](/concepts/reconciliation.md)
 - [Graph canonization](https://en.wikipedia.org/wiki/Graph_canonization) — §10; the problem Core's `spirit.id` removes

@@ -165,6 +165,15 @@ void on_identified(const RNS::Link& link, const RNS::Identity& remote) {
 /* A large message began to arrive: kept for transfers(), so a slow link can
  * show a bar (Bluetooth LE moves a database in minutes, not seconds). */
 void on_resource_started(const RNS::Resource& resource) {
+    const std::size_t cap = S().options.max_resource_bytes;
+    if (cap && resource.total_size() > cap) {
+        /* larger than this node will hold in memory (Options) */
+        RNS::Resource r = resource;
+        r.cancel();
+        RNS::Link link = resource.link();
+        link.teardown();
+        return;
+    }
     S().incoming.insert_or_assign(hex(resource.link().link_id()), resource);
 }
 
@@ -179,6 +188,15 @@ void wire_link(RNS::Link& link) {
 
 /* A peer opened a link to us. */
 void on_inbound(RNS::Link& link) {
+    if (const int cap = S().options.max_inbound_links; cap > 0) {
+        int inbound = 0;
+        for (const auto& [id, l] : S().links)
+            if (!l.initiator()) ++inbound;
+        if (inbound >= cap) {
+            link.teardown();  // not wired yet: the host never hears of it
+            return;
+        }
+    }
     wire_link(link);
     const std::string id = hex(link.link_id());
     S().links[id] = link;

@@ -174,7 +174,11 @@ public:
     const Doc& doc() const { return doc_; }
 
     /* The versioned slice — `mantles` and `glyphs` — to SPLICE into the
-     * application's document. Never a whole document; see document.hpp. */
+     * application's document. Never a whole document; see document.hpp.
+     * Its KEY ORDER is not the application's (Void Core exports another): to decide
+     * whether to splice, compare canonically (`slice_hash`) or order-insensitively,
+     * never as printed JSON, or every merge splices and, in Void Core, costs the
+     * undo history (Void Maiz, 2026-09-19). */
     Doc flatten() const;
 
     /* Value conflicts, and deletes that raced an edit. See conflict.hpp. */

@@ -26,7 +26,7 @@ placeholders are the others' — see [integration](/design/integration.md) §6.
 
 | concern | how |
 |---|---|
-| state | whole exportable document, resent until acknowledged ([SPEC](../../SPEC.md) §11.3) |
+| state | whole exportable document, resent until acknowledged ([SPEC](../../SPEC.md) §11.3); or, when both hellos offer `ranges`, only the atoms the peer lacks, found by [reconciliation](/concepts/reconciliation.md) (§11.10) |
 | what may leave | the host's export set, asked about every mantle and rune (§11.5) |
 | files | want / content / absent, only what was asked, only what matches its address (§11.4) |
 | "known but not fetched" | a cautious fetch policy: the file is `deferred` until the host says `fetch` |
@@ -52,9 +52,11 @@ has not heard you is always answered. Now normative.
 
 # What it deliberately is not yet
 
-- **Not bandwidth-efficient.** Whole-state exchange is the baseline because its
-  correctness needs no argument; [reconciliation](/concepts/reconciliation.md)'s range
-  fingerprints are how the bytes will come down, measured against this.
+- ~~**Not bandwidth-efficient.**~~ **Done 2026-12-04.** Whole-state exchange stays the
+  baseline every implementation speaks; two peers that both offer `ranges` reconcile
+  instead. One field edited in a 1,500-rune state: **3.2 KB** on the wire instead of
+  1.22 MB. Every scenario in `tests/sync_test.cpp` runs in both modes, the lossy mesh
+  included, with the same guarantees ([reconciliation](/concepts/reconciliation.md)).
 - **One session, one peer.** A mesh is several sessions over one replica. A file wanted
   from three peers is currently asked of each separately.
 - **No transport.** On purpose, until trust — and the socket layer is platform code
@@ -71,4 +73,5 @@ state equal to the one the peer just sent is one it holds.
 
 **`current` as of 2026-09-19.** `include/voidpalabra/sync.hpp`, `src/sync/`, normative in
 [SPEC.md](../../SPEC.md) §11. `tests/sync_test.cpp` (the simulated network); conformance
-file `22-frames.json` pins the frame bytes and what must be refused.
+file `22-frames.json` pins the frame bytes and what must be refused; `26-atoms.json`,
+`27-ranges.json` and `28-reconcile-frames.json` pin reconciliation.

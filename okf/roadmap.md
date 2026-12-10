@@ -31,7 +31,7 @@ The ordering rule, unchanged since founding:
 | **Phase 2** — [persistence](/concepts/persistence.md) | store, container, structural chunking and file I/O built | codecs; platform mapping |
 | **client surface** — [archive](/concepts/archive.md) | built, incl. atomic file I/O | — |
 | **Phase 3** — [history graph](/concepts/history-graph.md) | utterances, the graph, cuts and the linear extension built — **unblocked 2026-08-27** | replay; inverses; width / chain decomposition |
-| **Phase 4** — [reconciliation](/concepts/reconciliation.md) | the [replica](/concepts/replica.md), the door (2026-09-16), [anomalies](/concepts/anomaly.md), [content references](/concepts/content-reference.md) (2026-09-18) and the [sync session](/concepts/sync-session.md) (2026-09-19), [concurrent structure](/concepts/concurrent-structure.md) and the stream envelope (2026-09-20) built | protocol unblocked; transport blocked on trust, and the socket layer is platform code outside this library ([integration](/design/integration.md) §7) |
+| **Phase 4** — [reconciliation](/concepts/reconciliation.md) | the [replica](/concepts/replica.md), the door (2026-09-16), [anomalies](/concepts/anomaly.md), [content references](/concepts/content-reference.md) (2026-09-18) and the [sync session](/concepts/sync-session.md) (2026-09-19), [concurrent structure](/concepts/concurrent-structure.md) and the stream envelope (2026-09-20), range-based reconciliation over atoms (2026-12-04) built | the incremental atom index; one replica, several peers; trust. The socket layer is platform code outside this library ([integration](/design/integration.md) §7) |
 | **Phase 5** — the CLI surface | not started | deliberately last |
 
 Language: **C++20, CMake, zero dependencies**, behind a C ABI when one is needed.
@@ -101,7 +101,34 @@ Conditions, from [open questions](/design/open-questions.md) §6: signature and
 capability slots present from day one, nothing leaves the process, hostile peer
 assumed throughout.
 
+## 3a. ~~Range reconciliation~~ — **built 2026-12-04**, asked for by Void Hormiga
+
+Its stations serve members in other states over the internet, where whole-state exchange
+cost a 1.2 MB state per one-field edit. Now about 3 KB
+([reconciliation](/concepts/reconciliation.md)). What remains under it, in order:
+
+1. **The incremental atom index**: the replica keeps its atom ids in a sorted tree as it
+   observes and merges, so the CPU, too, is O(change). Bytes are already.
+2. **One replica, several peers**: a per-device ledger of needed atoms (and files), with
+   ranges assigned to peers and reassigned from a slow one. The pieces are built.
+3. **A large-difference fallback** to a whole state or a checkpoint.
+
+## 3b. Post-quantum in the companion — **designed 2026-12-04, not built**
+
+An inner seal inside each Reticulum link: an ephemeral X-Wing exchange, bound to the link
+id ([open questions](/design/open-questions.md) §6.2, item 8). Needs libsodium 1.0.22,
+built from source, in `voidpalabra_reticulum` only, at the version the family pins
+together. Before it carries anything: a published pattern followed, and an outside
+review.
+
 ## 4. The trust model — **the long pole, and it is not code**
+
+**2026-12-04:** its shape is now much more specific
+([open questions](/design/open-questions.md) §6.2): the **authored delta** as the signed
+and sealed unit, removes attributable inside it, algorithm ids and post-quantum sizes on
+every signature and capability, signing inside the seal and authorizing uploads at the
+door. Still the author's, and still not code: Meadowcap's adoption and regions,
+revocation (finding 5), and key rotation.
 
 Nothing in Phase 4 ships without it, and it is design work rather than
 implementation: adopt **Meadowcap** or not, decide what a capability is scoped to,
@@ -144,7 +171,10 @@ Small, and none of it is on the critical path.
 **Rung 0.** Unicode normalization ([open questions](/design/open-questions.md)
 §8) — the one known way the built code can violate its own requirement; it bites
 first when a mac and a Windows device sync. The **C ABI** when a non-C++ consumer
-appears; writing one now would be speculative surface.
+is about to link it. Two are in prospect (2026-12-04): Void Jelly (Rust, a working
+binding over its own C ABI) and the Latin-OS kernel (Rust). First calls, in Jelly's
+order: canonical form and hashing, the join with conflicts as values, the block store's
+pure half; sync last. Ours to write; a consumer's list of signatures is welcome.
 
 **Phase 1.** Nothing on the critical path. A **text-shaped sequence API** (run-length
 operations rather than per-element insert/erase) if a character-level editor ever
@@ -199,7 +229,9 @@ mattering at device two.
    first real request, two of which rule out the obvious design, are in
    [open questions](/design/open-questions.md) §6.1. Revocation poisoning honest
    descendants is the one that blocks shipping.
-3. [Reconciliation](/concepts/reconciliation.md): range-based set reconciliation.
+3. ~~[Reconciliation](/concepts/reconciliation.md): range-based set reconciliation.~~
+   **Built 2026-12-04**, over atoms; over sealed addresses for blind seeders when the
+   authored delta exists.
 4. [Tier](/concepts/peer-and-tier.md) and capability declaration; State / Recent /
    Full peers, plus [compute](/concepts/compute.md) capability on one statement.
 5. One transport — LAN first, mDNS + QUIC, as a holiday. **Blocked on 2.**

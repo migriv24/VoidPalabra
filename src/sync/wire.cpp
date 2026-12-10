@@ -34,20 +34,25 @@ const char* kind_name(Kind k) {
         case Kind::absent:   return "absent";
         case Kind::presence: return "presence";
         case Kind::bye:      return "bye";
+        case Kind::range:    return "range";
+        case Kind::delta:    return "delta";
+        case Kind::need:     return "need";
     }
     return "?";
 }
 
 bool kind_from(const char* s, Kind& k) {
     static const Kind all[] = {Kind::hello, Kind::doc, Kind::ack, Kind::refuse, Kind::want,
-                               Kind::content, Kind::absent, Kind::presence, Kind::bye};
+                               Kind::content, Kind::absent, Kind::presence, Kind::bye,
+                               Kind::range, Kind::delta, Kind::need};
     for (Kind c : all)
         if (std::strcmp(s, kind_name(c)) == 0) { k = c; return true; }
     return false;
 }
 
 bool carries_payload(Kind k) {
-    return k == Kind::doc || k == Kind::content || k == Kind::presence;
+    return k == Kind::doc || k == Kind::content || k == Kind::presence || k == Kind::range ||
+           k == Kind::delta || k == Kind::need;
 }
 
 std::string hex(const std::string& b) {
@@ -103,6 +108,7 @@ std::string encode_frame(const Message& m) {
         for (const auto& s : m.addresses) cJSON_AddItemToArray(a, cJSON_CreateString(s.c_str()));
     }
     if (!m.address.empty()) cJSON_AddStringToObject(h, "address", m.address.c_str());
+    if (!m.features.empty()) cJSON_AddStringToObject(h, "features", m.features.c_str());
     if (!m.auth.empty()) cJSON_AddStringToObject(h, "auth", hex(m.auth).c_str());
     char* s = cJSON_PrintUnformatted(h);
     std::string header = s ? s : "";
@@ -149,6 +155,7 @@ bool decode_frame(const std::string& frame, Message& out, const Limits& limits, 
         if (!text(h, "digest", m.digest, false, 128)) { reason = "bad 'digest'"; break; }
         if (!text(h, "reason", m.reason, false, 1024)) { reason = "bad 'reason'"; break; }
         if (!text(h, "address", m.address, false, 256)) { reason = "bad 'address'"; break; }
+        if (!text(h, "features", m.features, false, 256)) { reason = "bad 'features'"; break; }
         if (const cJSON* a = member(h, "addresses")) {
             if (!cJSON_IsArray(a)) { reason = "bad 'addresses'"; break; }
             if (static_cast<std::size_t>(cJSON_GetArraySize(a)) > limits.max_addresses) {
@@ -163,13 +170,21 @@ bool decode_frame(const std::string& frame, Message& out, const Limits& limits, 
             if (!ok) break;
         }
         std::string auth_hex;
-        if (!text(h, "auth", auth_hex, false, 4096) || !unhex(auth_hex.c_str(), m.auth)) {
+        if (!text(h, "auth", auth_hex, false, 16384) || !unhex(auth_hex.c_str(), m.auth)) {
             reason = "bad 'auth'"; break;
         }
         m.payload = frame.substr(8 + n);
         if (!carries_payload(m.kind) && !m.payload.empty()) { reason = "a payload on a kind that carries none"; break; }
         if (m.kind == Kind::presence && m.payload.size() > limits.max_presence) {
             reason = "presence larger than max_presence"; break;
+        }
+        if (m.kind == Kind::need) {
+            if (m.payload.empty() || m.payload.size() % reconcile::kIdSize != 0) {
+                reason = "a need that is not whole 32-byte ids"; break;
+            }
+            if (m.payload.size() / reconcile::kIdSize > limits.max_need) {
+                reason = "more ids than max_need"; break;
+            }
         }
     } while (false);
     if (!reason.empty()) ok = false;

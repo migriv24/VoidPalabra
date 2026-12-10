@@ -1,5 +1,137 @@
 # Bundle Update Log
 
+## 2026-12-08 — Bounds for a node anyone can reach (from Hormiga's security review)
+
+Void Hormiga reviewed its server before it faces the internet, with a swarm of
+agents reading Palabra's Reticulum and sync code as an adversary; Hormiga's
+author allowed changes here the same day. Every finding was checked by hand.
+
+- **What post-quantum work exists here: none built.** The X-Wing inner seal
+  is designed (roadmap §3b, open-questions §6.2) and the only concrete step is
+  the 8192-byte signature slot. Reticulum's links are X25519 and AES, and under
+  Hormiga's ruling of the same day (elliptic curves are padding) they protect
+  nothing against a recorder with a future quantum computer. Hormiga's own
+  sync handshake went post-quantum the same day (X-Wing, libsodium 1.0.22);
+  the inner seal is the matching piece here, and is the next thing it needs.
+- **`Options::max_inbound_links`** (256; 0 = no bound): a link this node did
+  not open is torn down before the host hears of it once that many are up. A
+  link authenticates nobody, and a destination's hash and key are in its
+  public announces, so anyone who hears one could open links without end.
+- **`Options::max_resource_bytes`** (512 MiB; 0 = no bound): an incoming
+  resource is assembled in memory, so one larger is cancelled and its link
+  closed. microReticulum's `ACCEPT_APP` cannot refuse (its C++ callback returns
+  void and the resource is accepted anyway), so the check is at the start.
+- **`SyncLinks`** caps its sessions at 256 and closes a further link.
+- **Not changed, for whoever has `sync/session.cpp` open** (it had uncommitted
+  work from another session): a `want` builds every named file into one Step
+  with no total; a `need` is not de-duplicated; a `delta` is accepted outside
+  range mode, where it rewrites `export_digest_` and can stall a whole-state
+  peer. All three are reachable only after the host's room proof.
+- **Checked and not defects**: `reconcile::respond` answering an empty id list
+  with every local id is a first sync, not an amplification; `learn_peers` is
+  off unless a host turns it on (Hormiga does not).
+- **Not built or run here**: these changes compile inside Hormiga's build;
+  Palabra's own test suite was not run.
+
+## 2026-12-04 (later) — The mail cleared: fifteen messages answered, one Reticulum defect fixed, 0.2.0 prepared
+
+The author asked for the inbox to be emptied by working through it. Six messages had
+been answered before and were only waiting to be deleted (Hormiga 09-16, 09-19 and
+12-03; Maiz 09-18, 09-19 and 09-20). The other nine:
+
+- **Click LaFont Studio, 2026-11-25: announce data frozen at its first value.**
+  Confirmed and fixed. microReticulum remembers a destination only the first time
+  (a divergence it marks, to save flash) and hands announce handlers the remembered
+  data, not the packet's. This is **defect 12** in [Reticulum](/concepts/reticulum.md),
+  with a marked patch in `tools/patch_reticulum.py`. New test `reticulum_announce_data`:
+  it **failed before the patch** and passes after it. Their presence-size measurement
+  (one link packet is about 431 bytes; a larger presence goes as a Resource and loses to
+  the newer presence behind it) is now a comment on `sync::Limits::max_presence`.
+  Reply in their repository.
+- **Maiz, 2026-09-19 (`voidmaiz_net` built), 09-21 (fusion measured), 10-17 (moved to
+  Void Hammer).** Every point had already been handled (`id` resolves by `Pick`,
+  `set_fetch` exists, the branch is pushed, Apple entropy is in) except one: `flatten()`'s
+  comment now says that its key order is not Void Core's, so splice decisions must
+  compare canonically. No reply was expected.
+- **Latin-OS, 2026-10-09 (two).** An effect under partition: **the join can show a
+  token held twice, never prevent it**, so a holder field must keep the `Conflict`
+  default, and a restored replica must not reuse its id. A bounded counter needs **no
+  new join**: it is a map of single-writer `Max` cells. Recorded as
+  [academic foundations](/references/academic-foundations.md) §11. Reply in their
+  repository.
+- **Void Rancho, 2026-11-06 (two).** The line between us is **agreed** and marked so in
+  Void Mago. Our join is **always a colimit** (a union of atoms); conflicts and
+  `Latest`/`Pick` are read rules, so Rancho's law holds on enriched state and fails only
+  on flattened views. Cross-history causes are **references, not parents**; a federation
+  version is a tuple of cuts. Reply in their repository.
+- **Void Jelly, 2026-10-03.** The C ABI order is confirmed, and it is ours to write when
+  a consumer is about to link it ([roadmap](/roadmap.md): two are in prospect now).
+  Derived blocks: name the **output** when the reader is bit-exact, the **recipe**
+  (input-addressed, as Nix does) when it is not. Reply in their repository.
+- **Void Mago, 2026-11-02: cut a release.** `void.json` and `CMakeLists.txt` now say
+  **0.2.0** (breaking: CANON_VERSION 3 renamed every hash), with a `release` block.
+  **Not committed or tagged.** That waits for the author.
+
+Every message file was then deleted. They were gitignored, so this entry is their
+record.
+
+## 2026-12-04 — Reconciliation built; the internet, seeding and post-quantum answered as design
+
+Message received: `MESSAGE_FOR_VOIDPALABRA_hormiga-the-internet-seeding-and-post-quantum-2026-12-03.md`.
+Void Hormiga's organizations need members in different states on one database, through
+an always-on station, with torrent-like seeding and post-quantum protection, assuming
+other users are hostile. Seven asks. The first is built; the rest are answered as design
+in [open questions](/design/open-questions.md) §6.2.
+
+**Built: range-based set reconciliation** ([reconciliation](/concepts/reconciliation.md),
+now `status:current`; SPEC §11.10).
+
+- `reconcile.hpp`: Meyer's algorithm over opaque 32-byte ids, pure and stateless. 16-byte
+  fingerprints are SHA-256 over a range's ids in order (not a sum, which an author could
+  grind into a collision). Bounds are the shortest separating prefix. Replies are budgeted:
+  a range that cannot be split within the peer's limits is **deferred**, never echoed.
+  The first version echoed, and two budget-starved sides bounced the same ranges for ever;
+  the test that found it hung. `open_range` and `stripes` let a host ask different peers for
+  different ranges.
+- `crdt/atoms.hpp`: a document is exactly its **atoms** (one per add, one per retired tag),
+  because the join is union. A delta is a set difference, recomposed into a document that
+  validates and merges as any other. Equal atom sets mean equal state even when the bytes
+  differ.
+- The session reconciles when both `hello`s offer `features: ranges`; otherwise whole
+  states, so older peers are untouched. New kinds `range`, `need` and `delta`.
+- **Found by a test that did not settle:** two devices that share different things could
+  never agree, because ranges compare sets. A session's set is therefore the shareable
+  atoms plus those the peer itself listed or sent: never anything else, or a fingerprint
+  would reveal what is withheld. Also borrowed from whole-state mode: a delta carries its
+  sender's digest, and a receiver that now matches it acknowledges instead of opening.
+  Without that, a one-sided burst opened twice as often.
+- **Measured:** one field edited in a 1,500-rune state: **3,225 bytes** on the wire against
+  1,224,375. 50,000 ids with one difference: 1.5 KB. Every scenario in `sync_test.cpp`
+  runs in both modes: 483 checks, including thirty lossy four-peer schedules, all converged.
+  Conformance 308 → 336 (files 26–28).
+
+**Found in passing and fixed:**
+
+- The frame's `auth` slot held at most **2,048 bytes**: an ML-DSA-44 signature (2,420)
+  did not fit. Now 8,192. No host fills it yet.
+- **Three privacy checks in `sync_test.cpp` could not fail**: they searched for a private
+  value's plain text, and values travel as hex of their canonical bytes. They now search
+  both forms, and still pass, so nothing private leaked. They simply never could have
+  shown it.
+
+**Recorded, not fixed:** frame signatures cover a re-encoding that drops unknown header
+members (SPEC §11.8). No host signs frames yet; the trust model fixes it.
+
+**Answered as design (§6.2):** the signed and sealed unit is the **authored delta**, not
+an utterance. Removes travel only inside it (which settles §6.1 finding 1). The address is
+the hash of sealed bytes. The signature goes inside the seal, and uploads are authorized at
+the door, so a blind seeder learns no authors. Checkpoints name what they supersede (hashed
+addresses have no ranges). Algorithm ids and post-quantum sizes go on every signature.
+Private interest overlap comes after capabilities. An X-Wing inner seal goes inside
+Reticulum links, in the companion only.
+
+**Not done (deliberate):** the reply to Hormiga is written but not sent. Nothing committed.
+
 ## 2026-10-05 — Pipes: Reticulum over radios this library cannot open
 
 **Edited by a Void Hormiga session, under the author's grant.** The author asked for

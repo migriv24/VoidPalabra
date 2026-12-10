@@ -43,6 +43,8 @@
 #include <string>
 #include <vector>
 
+#include "voidpalabra/crdt/atoms.hpp"
+#include "voidpalabra/reconcile.hpp"
 #include "voidpalabra/references.hpp"
 #include "voidpalabra/replica.hpp"
 
@@ -88,6 +90,10 @@ enum class Kind {
     absent,    // I do not have, or will not serve, these files
     presence,  // ephemeral: an opaque payload about who is here. Never versioned
     bye,       // I am leaving this session
+    /* Reconciliation (SPEC §11.10), used only when both hellos offer "ranges". */
+    range,     // a range message (reconcile.hpp); payload is its bytes
+    delta,     // atoms the peer lacks, as a document; payload is its JSON
+    need,      // send me these atoms; payload is their 32-byte ids, concatenated
 };
 
 struct Message {
@@ -105,7 +111,11 @@ struct Message {
     std::string reason;                  // refuse / bye
     std::vector<std::string> addresses;  // want / absent
     std::string address;                 // content
-    std::string payload;                 // doc JSON, content bytes, presence bytes
+    std::string payload;                 // doc JSON, content bytes, presence bytes, ...
+    /* On a hello: what this side can do beyond the baseline, comma-separated.
+     * "ranges" = reconciliation (§11.10). A peer that does not know the member
+     * ignores it, which is how an older peer keeps whole-state exchange. */
+    std::string features;
     /* The signature slot. Carried on every message; produced by `Host::sign` and
      * checked by `Host::verify` when the host supplies them. Empty otherwise. */
     std::string auth;
@@ -113,8 +123,15 @@ struct Message {
 
 struct Limits {
     std::size_t max_frame = 64u * 1024 * 1024;  // any single frame
-    std::size_t max_presence = 16u * 1024;      // presence payload (Void Maiz's default)
+    /* Presence payload (Void Maiz's default). Over Reticulum keep the whole presence
+     * FRAME within `Node::packet_limit()` (about 431 bytes): a larger one travels as a
+     * Resource, arrives after the small presence sent behind it, and is dropped as
+     * older, since presence is newest-wins. Say-once data does not belong in presence
+     * (measured by Click LaFont Studio, 2026-11-25). */
+    std::size_t max_presence = 16u * 1024;
     std::size_t max_addresses = 256;            // per want / absent
+    std::size_t max_need = 65536;               // atom ids per need
+    reconcile::Limits ranges;                   // per range message
 };
 
 /* A frame is "VPS1", a 4-byte little-endian header length, the header as JSON, and
@@ -202,6 +219,12 @@ struct Host {
      * rejects is dropped and reported, never acted on. */
     std::function<std::string(const std::string& frame_without_auth)> sign;
     std::function<bool(const std::string& frame_without_auth, const std::string& auth)> verify;
+
+    /* Offer reconciliation: send a peer only the atoms it lacks, found by range
+     * fingerprints, instead of the whole shareable state. Used only when the peer's
+     * hello offers it too; otherwise the session speaks whole-state exchange, so an
+     * older peer is unaffected. Off is the baseline every implementation speaks. */
+    bool offer_ranges = true;
 };
 
 struct Timing {
@@ -289,6 +312,8 @@ public:
     Step close(const std::string& reason, Millis now);
 
     bool is_open() const { return state_ == State::open; }
+    /* Both sides offered "ranges": state moves as deltas found by reconciliation. */
+    bool reconciling() const { return ranges_; }
     bool is_closed() const { return state_ == State::closed; }
     const std::string& peer() const { return peer_; }
     ContentState content_state(const std::string& address) const;
@@ -310,6 +335,10 @@ private:
     void on_message(Step& s, const Message& m, Millis now);
     void finish(Step& s, const std::string& why, bool say_bye);
     bool serveable(const std::string& address);
+    void on_range(Step& s, const Message& m, Millis now);
+    void send_atoms(Step& s, const std::vector<reconcile::Id>& ids);
+    void merge_delta(Step& s, const Message& m, Millis now);
+    void rebuild_set();
 
     Replica& replica_;
     Host host_;
@@ -331,6 +360,19 @@ private:
     std::string sent_;            // digest most recently sent
     Millis doc_sent_at_ = -1;
     std::string last_merged_;     // digest of the peer's state last merged
+
+    /* Reconciliation. The set this session ranges over is the shareable atoms plus
+     * `peer_known_`: atoms this device holds but does not share, which the PEER
+     * listed or sent, so it already knows them. Without them, two devices that
+     * share different things could never agree; with any others, a fingerprint
+     * would reveal what this device withholds. */
+    bool ranges_ = false;
+    Atoms export_atoms_;
+    reconcile::Set set_;
+    std::set<reconcile::Id> peer_known_;
+    std::uint64_t full_revision_ = UINT64_MAX;
+    std::set<reconcile::Id> full_ids_;            // every atom of the replica, lazily
+    std::map<reconcile::Id, Millis> needed_;      // asked for, and when
 
     std::map<std::string, Want> wants_;
     std::uint64_t presence_out_ = 0, presence_in_ = 0;

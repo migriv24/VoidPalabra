@@ -345,6 +345,86 @@ A document from a peer is now validated before any part of it is merged
 Neither says *who* may send something. Both are what make "who may" worth checking,
 because before them one malformed message from anyone could split a mesh for good.
 
+## 6.2 The internet, seeding and post-quantum — **2026-12-04**
+
+Void Hormiga asked on 2026-12-03 (`MESSAGE_FOR_VOIDPALABRA_hormiga-the-internet-seeding-and-post-quantum-2026-12-03.md`,
+local correspondence): its organizations need members in different states on one
+database, through an always-on **station**, with seeding like a torrent swarm, and
+post-quantum protection, because organizations sharing a station may be hostile to each
+other and traffic recorded today may be decrypted later. Reconciliation, its first ask,
+was **built** the next day ([reconciliation](/concepts/reconciliation.md)). The rest is
+design, recorded here so the code, when it comes, has one thing to be checked against.
+None of it is built.
+
+**1. What an author signs is what travels unchanged.** A signature has to survive
+relaying, so the signed unit cannot be cut up on the way. Atoms, which reconciliation
+moves, are cut up freely, so **atoms cannot carry authorship**. The unit that can is the
+**authored delta**: the atoms one replica added and retired in one observation (or one
+coalesced burst), named by its hash, signed by its author. This settles finding 1's open
+question (§6.1): **removes travel only inside signed deltas**, where they are attributable
+to whoever retired the tags. It is **not an utterance**: an utterance is a command, history,
+optional, replayed by the application; a delta is state, needs no replay, and every tier
+merges it. An utterance may ride inside a delta for Recent and Full peers.
+
+**2. Sealed by the application, addressed by its sealed bytes.** The application seals a
+delta (its room key, its derivation labels) through hooks; Palabra holds no key. The
+address is the hash of the **sealed** bytes, with a fresh random nonce per seal, as Void
+Hormiga's own plan (§3 there) has it, rather than a keyed hash of the plaintext (its
+message, item 3): the same content in two rooms, or twice in one, seals to unrelated
+bytes, so nothing links and no guess can be confirmed, **and** a blind seeder can check
+that the bytes it serves match their address without holding any key. A keyed address
+would take that check away from it.
+
+**3. Sign inside the seal; authorize uploads at the door.** A signature outside the seal
+would tell a blind seeder who wrote what and when: a map of an organization's members,
+which is what the hostile-neighbour model forbids. Inside, the seeder cannot check
+authorship, so it gates **uploads** instead, on a capability presented over the link (a
+seed capability under a room-scoped key, not a member's identity), and members check
+authorship when they open a delta. The seeder can withhold, never forge (members refuse
+it) and never learn authors.
+
+**4. A checkpoint supersedes a list, not a range.** Sealed addresses are hashes, so the
+units a checkpoint makes redundant are scattered through the address space. A checkpoint
+must name them (a list, fingerprinted so a seeder can verify it); "the address range it
+supersedes", Void Hormiga's lean, does not exist for hashed addresses.
+
+**5. Two layers, one reconciler.** Sighted peers reconcile **atoms** (built). Seeders and
+members reconcile **sealed addresses**, with the same `reconcile.hpp`, and striping across
+seeders is a range per seeder (built and tested as `open_range` and `stripes`; the
+coordinator that assigns and reassigns them is not). Once trust lands, atom
+reconciliation stays legitimate only between peers that trust each other's relaying (one
+organization's own members today); between parties that do not, state moves as authored
+deltas.
+
+**6. Agility before anything is signed.** Every signature and every capability carries
+an **algorithm id** and a length, and every slot is sized for post-quantum from the
+start. The frame's `auth` slot was 2,048 bytes and is now 8,192 (SPEC §11.8). ML-DSA-44
+is 2,420 bytes a signature and 1,312 a public key (Ed25519: 64 and 32), which makes the
+signature, not the reconciliation, the dominant cost of a one-field edit (about 3 KB
+measured): authored deltas should cover a burst, not a keystroke. libsodium 1.0.22 has
+the post-quantum KEM (X-Wing, ML-KEM-768) and **no ML-DSA**; hybrid Ed25519 + ML-DSA
+waits for it. Also found: frame signatures cover a re-encoding that drops unknown header
+members (SPEC §11.8, recorded there); whatever the trust model signs must be bytes as sent.
+
+**7. Private interest overlap, after capabilities.** Willow's PIO (salted hashes inside
+an authenticated handshake; an overlap announced only by the side that can prove it)
+ends by exchanging read capabilities, so it cannot come before them. It also needs
+handshake randomness neither side chooses (a commit-reveal inside the link). In scope,
+as the rendezvous step of seeding, in that order.
+
+**8. Post-quantum inside Reticulum links.** Reticulum's link keys are classical X25519.
+They are ephemeral, so classically forward-secret, but a recording is exposed to a
+future quantum computer. `voidpalabra_reticulum` will carry the inner seal so that no
+application writes its own: an ephemeral X-Wing exchange inside each established link,
+the key bound to the link id through the KDF so it cannot be spliced onto another link,
+and session frames sealed under it. Authentication stays the link's (Ed25519) until
+ML-DSA exists. It needs libsodium 1.0.22 **in the companion only**; the core stays
+dependency-free. A handshake is where "never hand-roll" is most at risk, so it follows a
+published pattern and gets an outside review before it carries anything.
+
+**Unchanged:** finding 5 (§6.1), revocation poisoning honest descendants, still blocks
+shipping capabilities.
+
 ---
 
 # 7. Compute — what is settled and what is not **(new pillar, 2026-07-27)**

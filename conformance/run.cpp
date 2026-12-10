@@ -27,9 +27,12 @@
 #include "voidpalabra/references.hpp"
 #include "voidpalabra/links.hpp"
 #include "voidpalabra/sync.hpp"
+#include "voidpalabra/crdt/atoms.hpp"
+#include "voidpalabra/reconcile.hpp"
 
 #include "cJSON.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -228,7 +231,8 @@ bool evaluate(const std::string& kind, const cJSON* c, std::string& out,
             static const std::pair<const char*, sync::Kind> kinds[] = {
                 {"hello", sync::Kind::hello}, {"doc", sync::Kind::doc}, {"ack", sync::Kind::ack},
                 {"refuse", sync::Kind::refuse}, {"want", sync::Kind::want}, {"content", sync::Kind::content},
-                {"absent", sync::Kind::absent}, {"presence", sync::Kind::presence}, {"bye", sync::Kind::bye}};
+                {"absent", sync::Kind::absent}, {"presence", sync::Kind::presence}, {"bye", sync::Kind::bye},
+                {"range", sync::Kind::range}, {"delta", sync::Kind::delta}, {"need", sync::Kind::need}};
             sync::Message m;
             bool known = false;
             for (const auto& k : kinds) if (str("kind") == k.first) { m.kind = k.second; known = true; }
@@ -241,10 +245,86 @@ bool evaluate(const std::string& kind, const cJSON* c, std::string& out,
             m.reason = str("reason");
             m.address = str("address");
             m.payload = str("payload");
+            m.features = str("features");
+            /* A binary payload (a range message, a need's ids) is given as hex. */
+            if (std::string ph = str("payload_hex"); !ph.empty()) {
+                m.payload.clear();
+                for (std::size_t i = 0; i + 1 < ph.size(); i += 2)
+                    m.payload.push_back(static_cast<char>(std::stoi(ph.substr(i, 2), nullptr, 16)));
+            }
             const cJSON* as = cJSON_GetObjectItemCaseSensitive(const_cast<cJSON*>(input), "addresses");
             for (const cJSON* a = as ? as->child : nullptr; a; a = a->next)
                 if (cJSON_IsString(a)) m.addresses.push_back(a->valuestring);
             out = to_hex_bytes(sync::encode_frame(m));
+            return true;
+        }
+        if (kind == "atoms") {
+            /* `in` is an enriched document, or a state document. `out` is its atom ids (SPEC §11.10.1),
+             * sorted, as hex, ","-joined (or "none"), then "|" and the hex digest of
+             * the set: the name two peers compare. */
+            /* An enriched document is taken as it is; a state document is enriched
+             * first with the fixed mint `enrich` uses. */
+            Doc d;
+            if (cJSON_GetObjectItemCaseSensitive(const_cast<cJSON*>(input), "palabra")) {
+                d.root = cJSON_Duplicate(input, 1);
+            } else {
+                CounterMint mint("t");
+                d = enrich(input, mint);
+            }
+            Atoms atoms = atoms_of(d);
+            std::string acc;
+            for (const auto& kv : atoms) acc += (acc.empty() ? "" : ",") + to_hex_bytes(kv.first);
+            out = (acc.empty() ? "none" : acc) + "|" + to_hex_bytes(id_set(atoms).digest());
+            return true;
+        }
+        if (kind == "range") {
+            /* `in` is {"hex": a range message} and `out` is "valid" or "refused"; or
+             * `in` is {"a": [ids], "b": [ids]} (hex) and `out` is the whole exchange
+             * a opens and the two answer, each message as hex, ","-joined, then
+             * "|a lacks " and "|b lacks " with the ids each side learned it lacks,
+             * space-joined (or "none"). Pins every answering rule of §11.10.2 with
+             * the default configuration: branch 16, list at 16 or fewer. */
+            auto unhex = [](const std::string& h) {
+                std::string b;
+                for (std::size_t i = 0; i + 1 < h.size(); i += 2)
+                    b.push_back(static_cast<char>(std::stoi(h.substr(i, 2), nullptr, 16)));
+                return b;
+            };
+            const cJSON* hexin = cJSON_GetObjectItemCaseSensitive(const_cast<cJSON*>(input), "hex");
+            if (hexin && cJSON_IsString(hexin)) {
+                reconcile::Message m;
+                out = reconcile::decode(unhex(hexin->valuestring), m) ? "valid" : "refused";
+                return true;
+            }
+            auto ids_of = [&](const char* k) {
+                std::vector<reconcile::Id> v;
+                const cJSON* a = cJSON_GetObjectItemCaseSensitive(const_cast<cJSON*>(input), k);
+                for (const cJSON* it = a ? a->child : nullptr; it; it = it->next)
+                    if (cJSON_IsString(it)) v.push_back(unhex(it->valuestring));
+                return reconcile::Set(v);
+            };
+            reconcile::Set a = ids_of("a"), b = ids_of("b");
+            std::vector<std::string> a_lacks, b_lacks;
+            std::string wire = reconcile::encode(reconcile::open(a)), acc;
+            bool to_b = true;
+            for (int n = 0; n < 64; ++n) {
+                acc += (acc.empty() ? "" : ",") + to_hex_bytes(wire);
+                reconcile::Message in;
+                if (!reconcile::decode(wire, in)) { why = "an honest message did not decode"; return false; }
+                reconcile::Outcome o = reconcile::respond(to_b ? b : a, in);
+                for (const auto& x : o.need) (to_b ? b_lacks : a_lacks).push_back(to_hex_bytes(x));
+                for (const auto& x : o.have) (to_b ? a_lacks : b_lacks).push_back(to_hex_bytes(x));
+                if (!o.reply.says_anything()) break;
+                wire = reconcile::encode(o.reply);
+                to_b = !to_b;
+            }
+            auto joined = [](std::vector<std::string> v) {
+                std::sort(v.begin(), v.end());
+                std::string s;
+                for (const auto& x : v) s += (s.empty() ? "" : " ") + x;
+                return s.empty() ? std::string("none") : s;
+            };
+            out = acc + "|a lacks " + joined(a_lacks) + "|b lacks " + joined(b_lacks);
             return true;
         }
         if (kind == "links") {
@@ -580,6 +660,9 @@ int main(int argc, char** argv) {
         "conformance/cases/23-links.json",
         "conformance/cases/24-stream.json",
         "conformance/cases/25-lamport-and-latest.json",
+        "conformance/cases/26-atoms.json",
+        "conformance/cases/27-ranges.json",
+        "conformance/cases/28-reconcile-frames.json",
     };
 
     std::printf("Void Palabra conformance — SPEC.md v%d%s\n\n", kCanonVersion,

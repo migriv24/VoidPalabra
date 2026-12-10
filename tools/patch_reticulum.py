@@ -92,6 +92,28 @@ PATCHES = [
      'Transport::jobs() pumps resource watchdogs while flagged as running; a watchdog '
      'that sends (a re-request after a lost part) deadlocks in Transport::outbound. '
      'Only under packet loss, so only a lossy test finds it (2026-09-23).'),
+    ('microReticulum/src/microReticulum/Identity.cpp',
+     '\t\t\t\t\t\t\treturn false;\n'
+     '\t\t\t\t\t\t}\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\telse {\n'
+     '\t\t\t\t\t\t// DIVERGENCE: To lessen flash wear',
+     '\t\t\t\t\t\t\treturn false;\n'
+     '\t\t\t\t\t\t}\n'
+     '\t\t\t\t\t\t// VOIDPALABRA PATCH (stale announce data): the announce handler reads app\n'
+     '\t\t\t\t\t\t// data back from this store, not from the packet, so a destination that\n'
+     '\t\t\t\t\t\t// changed its app data was heard with its FIRST data for ever. Remember\n'
+     '\t\t\t\t\t\t// again when it changed, as the reference does on every announce.\n'
+     '\t\t\t\t\t\telse if (app_data != identity_entry._app_data) {\n'
+     '\t\t\t\t\t\t\tremember(packet.get_hash(), destination_hash, public_key, app_data);\n'
+     '\t\t\t\t\t\t}\n'
+     '\t\t\t\t\t}\n'
+     '\t\t\t\t\telse {\n'
+     '\t\t\t\t\t\t// DIVERGENCE: To lessen flash wear',
+     'Identity::validate_announce remembers a destination only the first time it is '
+     'heard (a divergence meant to save flash), and Transport hands announce handlers '
+     'Identity::recall_app_data instead of the packet\'s own data, so a changed '
+     'announce never reached the host. Reported by Click LaFont Studio 2026-11-25.'),
 ]
 
 

@@ -22,6 +22,11 @@
  *   sync-founder  a Palabra replica holding two runes; serves sync on its links.
  *   sync-joiner   an empty replica; links to the founder, converges, then adds a
  *                 rune of its own and waits for it to be acknowledged.
+ *   renamer       announce every half second; after two seconds, change what the
+ *                 announces carry (set_announce_data) to "renamer-again".
+ *   hearer        require hearing one destination announce "renamer" and then
+ *                 "renamer-again": an announce's data is not frozen at its first
+ *                 value (Click LaFont Studio, 2026-11-25).
  *
  *   peer <role> --dir D --listen P --forward Q [--seconds N] [--large BYTES] [--lossy 1] [--log 0-5]
  *
@@ -293,6 +298,7 @@ int main(int argc, char** argv) {
     const bool lossy = arg(argc, argv, "--lossy", "0") == std::string("1");
     const std::string large = large_message((std::size_t)std::atoll(arg(argc, argv, "--large", "9000").c_str()));
     int echoed = 0, reopened = 0;
+    std::string first_from;    // hearer: the destination that announced "renamer"
 
     while (ms_since(t0) < budget_ms) {
         loop_all();
@@ -306,12 +312,24 @@ int main(int argc, char** argv) {
             node.announce();
             next_announce = now + 1000;
         }
+        if (role == "renamer" && now >= next_announce) {
+            if (now >= 2000) node.set_announce_data("renamer-again");
+            node.announce();
+            next_announce = now + 500;
+        }
         std::vector<Event> events;
         node.poll(events);
         for (const Event& e : events) {
             switch (e.type) {
             case Event::Type::announce:
                 say("ANNOUNCE " + e.destination + " " + e.identity + " " + e.bytes);
+                if (role == "hearer") {
+                    if (e.bytes == "renamer") first_from = e.destination;
+                    if (e.bytes == "renamer-again" && e.destination == first_from) {
+                        say("RESULT ok");
+                        return 0;
+                    }
+                }
                 if ((role == "client" || joiner) && !asked) {
                     if (!node.open(e.destination, &why)) return fail("open: " + why);
                     asked = true;
@@ -419,6 +437,12 @@ int main(int argc, char** argv) {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    if (role == "renamer") {
+        say("RESULT ok");
+        return 0;
+    }
+    if (role == "hearer")
+        return fail(first_from.empty() ? "no announce heard" : "the announce data never changed from its first value");
     if (role == "echo") {
         say(echoed > 0 ? "RESULT ok" : "RESULT fail nothing arrived to echo");
         return echoed > 0 ? 0 : 1;

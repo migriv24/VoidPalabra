@@ -501,7 +501,18 @@ def test_pipe_sync(peer, tmp):
     return None
 
 
-TESTS = {"vectors": test_vectors, "entropy": test_entropy, "py-echo": test_py_echo, "cpp-echo": test_cpp_echo, "sync": test_sync,
+def test_announce_data(peer, tmp):
+    """A device that changes what its announces carry is heard with the new data.
+    microReticulum remembered a destination's app data only the first time and
+    handed every later announce the remembered copy (Click LaFont Studio,
+    2026-11-25; patched in tools/patch_reticulum.py)."""
+    a, b = free_udp_port(), free_udp_port()
+    renamer = cpp(peer, "renamer", os.path.join(tmp, "renamer"), a, b, 30)
+    hearer = cpp(peer, "hearer", os.path.join(tmp, "hearer"), b, a, 20)
+    return test_pair(renamer, hearer, wait=30)
+
+
+TESTS = {"announce-data": test_announce_data, "vectors": test_vectors, "entropy": test_entropy, "py-echo": test_py_echo, "cpp-echo": test_cpp_echo, "sync": test_sync,
          "big-py": test_big_py, "big-cpp": test_big_cpp, "lossy-sync": test_lossy_sync,
          "lossy-big": test_lossy_big, "pipe-echo": test_pipe_echo, "pipe-sync": test_pipe_sync}
 NEEDS_RNS = {"vectors", "py-echo", "cpp-echo", "big-py"}

@@ -119,6 +119,15 @@ struct Options {
     std::vector<UdpInterface> udp;
     bool transport = false;               // route for others (an always-on node)
     int log_level = 1;                    // 0 none, 1 errors, 2 warnings, 3 notices, 4 debug, 5 trace
+    /* BOUNDS FOR A NODE ANYONE CAN REACH (2026-12-08, Hormiga's security
+     * review). A Reticulum link authenticates nobody, and a destination's
+     * hash and key are in its public announces, so anyone who hears one can
+     * open links to it. Links this node did not open are capped; a further
+     * one is torn down before the host hears of it. An incoming resource is
+     * assembled in memory, so one larger than the ceiling is cancelled and
+     * its link closed. 0 = no bound (as before). */
+    int max_inbound_links = 256;
+    std::size_t max_resource_bytes = std::size_t(512) << 20;
 };
 
 struct Event {

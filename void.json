@@ -3,7 +3,7 @@
   "name": "voidpalabra",
   "display_name": "Void Palabra",
   "kind": "runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "repository": "https://github.com/migriv24/VoidPalabra",
   "description": "The system layer for Void Core: canonical bytes and a name for any state, a CRDT merge law, content-addressed storage, and a partial-order history of change.",
@@ -39,5 +39,44 @@
   "update": {
     "channel": "desktop",
     "side_by_side": true
+  },
+
+  "release": {
+    "version": "0.2.0",
+    "previous": "0.1.0",
+    "change": "breaking",
+    "date": "2026-12-04",
+    "summary": "replicas, a sync protocol that moves only what differs, and Reticulum: everything since 2026-09-01 in one named version",
+    "adds": [
+      "replica.hpp: a device's replica of a document; deletions propagate; conflicts and anomalies after every merge",
+      "sync.hpp: the sync session as a pure state machine (hello, doc, ack, presence, files), export sets, cautious fetch",
+      "reconcile.hpp and crdt/atoms.hpp: range-based set reconciliation over a document's atoms; a one-field edit to a 1.2 MB state moves about 3 KB",
+      "concurrent structure: link rules, a Lamport `Latest` join, provenance (`writers()`), a stream envelope",
+      "references.hpp and anomaly.hpp: what a document names but does not hold, and the rules a merge broke",
+      "voidpalabra_reticulum (optional companion, GCC/Clang only): a vendored, patched microReticulum; links, Resources, pipes, crypto.hpp, OS-seeded randomness"
+    ],
+    "behavior_changes": [
+      {
+        "what": "CANON_VERSION is 3: the versioned slice is `mantles` and `glyphs`, so every content hash and version name computed by 0.1.0 differs.",
+        "who_is_affected": "anything that stored 0.1.0 hashes or version names and compares them with new ones. Recompute them; nothing was lost, only renamed."
+      },
+      {
+        "what": "Two sessions whose hellos both offer `features: ranges` now reconcile atoms (frames `range`, `need`, `delta`) instead of exchanging whole states. On by default (`Host::offer_ranges`); a peer on an older build is spoken to in whole states.",
+        "who_is_affected": "hosts that inspect or count frames on the wire; convergence and results are unchanged. Set `offer_ranges = false` to keep the old traffic."
+      },
+      {
+        "what": "A frame's `auth` member may hold up to 8,192 bytes (was 2,048), sized for post-quantum signatures.",
+        "who_is_affected": "nobody yet: no host fills it."
+      },
+      {
+        "what": "A Reticulum announce whose data changed is now heard with the new data; microReticulum froze it at the first value (patched, test `reticulum_announce_data`).",
+        "who_is_affected": "hosts that worked around frozen announce data (Click LaFont Studio's world `net`); their workaround still works."
+      }
+    ],
+    "read_more": [
+      "okf/log.md",
+      "SPEC.md",
+      "okf/roadmap.md"
+    ]
   }
 }

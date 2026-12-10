@@ -5,6 +5,10 @@
 
 namespace voidpalabra::reticulum {
 
+namespace {
+constexpr std::size_t kMaxSessions = 256;
+}
+
 SyncLinks::SyncLinks(Replica& replica, sync::Host host, sync::Timing timing)
     : replica_(replica), host_(std::move(host)), timing_(timing) {}
 
@@ -17,6 +21,14 @@ void SyncLinks::route(const std::string& link, const sync::Step& step) {
 void SyncLinks::handle(const Event& event, sync::Millis now) {
     switch (event.type) {
     case Event::Type::link_established: {
+        /* A link authenticates nobody, so each one a stranger opens would cost
+         * a whole Session here; past the cap the link is closed instead
+         * (Hormiga's security review, 2026-12-08). Node caps inbound links
+         * too (Options::max_inbound_links); this bounds what it lets through. */
+        if (sessions_.size() >= kMaxSessions && !sessions_.count(event.link)) {
+            Node::instance().close(event.link);
+            break;
+        }
         auto& slot = sessions_[event.link];
         slot = std::make_unique<sync::Session>(replica_, host_, timing_);
         route(event.link, slot->start(now));

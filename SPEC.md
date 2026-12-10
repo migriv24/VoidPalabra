@@ -960,15 +960,19 @@ reads no clock, and never blocks. Whatever owns the network moves the frames.
 
 The header has `kind`, `from` (the sender's replica id, §5.7), `session` (the sender's
 nonce for this session), `seq` (a non-negative integer), and as the kind requires
-`digest`, `reason`, `address`, `addresses` (an array), and `auth` (lowercase hex; see
-§11.8). Members are written in that order and an empty optional member is omitted, so
-encoding is deterministic. Only `doc`, `content` and `presence` may carry a payload.
+`digest`, `reason`, `addresses` (an array), `address`, `features` (on a `hello`; see
+§11.10) and `auth` (lowercase hex; see §11.8). Members are written in that order and an
+empty optional member is omitted, so encoding is deterministic. Only `doc`, `content`,
+`presence`, `range`, `delta` and `need` may carry a payload. A receiver MUST ignore a
+header member it does not know; that is how a `hello` offers something an older peer
+cannot do without the older peer noticing.
 
 A receiver MUST check, before acting on anything: the magic; the header length against
 the frame; the frame against its size limit; that the header is a JSON object; that
 `kind` is known; every member's type; the count of `addresses` against its limit; that a
 kind without a payload has none; and a `presence` payload against its own, smaller,
-limit. A frame failing any check is refused whole.
+limit; and that a `need` payload is a whole, non-zero number of 32-byte ids, no more
+than its limit. A frame failing any check is refused whole.
 
 ### 11.2 Kinds
 
@@ -983,6 +987,9 @@ limit. A frame failing any check is refused whole.
 | `absent` | I do not have, or will not serve, these `addresses` |
 | `presence` | an opaque payload about who is here; `seq` orders it |
 | `bye` | I am leaving; `reason` |
+| `range` | a range message (§11.10.2) as payload |
+| `delta` | the atoms the receiver lacks, as a document (§11.10.3) as payload; `digest` names the sender's set |
+| `need` | send me these atoms; their 32-byte ids, concatenated, as payload |
 
 **Handshake.** A peer sends `hello` until it hears one. A `hello` with `seq` 0 MUST be
 answered with a `hello`, every time, and a `hello` with `seq` 1 MUST NOT be. (Answering
@@ -1051,7 +1058,16 @@ unavailable), and presence (expired).
 
 Every frame has an `auth` slot. When a host supplies a signing hook, the slot holds its
 output over the frame encoded with the slot empty; when it supplies a verifying hook,
-a frame that fails it MUST be discarded before any other processing. This section
+a frame that fails it MUST be discarded before any other processing. A receiver MUST
+accept a slot of up to 8,192 bytes (16,384 hex characters): a post-quantum signature
+does not fit Ed25519's 64 bytes, and ML-DSA-44's alone is 2,420 (FIPS 204). Raised
+from 2,048 on 2026-12-04, before any host had filled the slot.
+
+**Known defect, recorded rather than fixed:** the bytes signed are a *re-encoding* of
+the decoded header, which drops any member the receiver does not know. A signed frame
+therefore cannot carry a header member an older peer lacks (such as `features`)
+without failing that peer's check. No host signs frames yet; the trust model
+(`okf/design/open-questions.md` §6) decides what is signed, and fixes this with it. This section
 defines the slot and the order of checks, not a scheme: which signature scheme, and
 whose keys are trusted, is `okf/design/open-questions.md` §6, and the transport that
 carries these frames stays blocked on it.
@@ -1071,3 +1087,112 @@ frame limit, a length shorter than a frame's fixed 8-byte prefix, or bytes follo
 the length that do not begin with the magic — checking the magic as soon as its bytes
 arrive, not after the claimed length. A stream cannot resynchronize after a bad
 length; the connection is closed, and a new one starts a new session (§11.2).
+
+### 11.10 Reconciliation **[normative when both peers offer it]**
+
+Whole-state exchange (§11.3) costs the whole shareable state per change. Reconciliation
+sends a peer only what it lacks, found by comparing fingerprints of ranges, at a cost
+that scales with what differs. It changes nothing that converges: what moves is still
+state, merged by the join.
+
+**Offer.** A `hello` MAY carry `features`, a comma-separated list of tokens. The token
+`ranges` offers reconciliation. A session reconciles if and only if both sides offer it
+on the `hello`s of the current peer session (a restarted peer may be another build).
+Otherwise it uses §11.3, which every implementation MUST speak.
+
+#### 11.10.1 Atoms, and the set a session ranges over
+
+Every node of an enriched document is a map or an observed-remove set, and the join is
+union on both (§5.1, §5.3). A document is therefore exactly the set of its **atoms**:
+
+- an **add**: the path of keys from the root to an OrSet, a tag, and the value as the
+  document holds it (lowercase hex);
+- a **retirement**: the path, and a tag in the OrSet's `r`.
+
+The OrSets are those §5.2 names, and no others: a mantle's `present`, each of its
+`fields`, its `edges`; a rune's `present`, each of its `fields`, its `tags`; a glyph's
+`present` and each of its `fields`. A map with nothing beneath it carries no atom, so
+**two documents with equal atom sets hold the same state**, even when their bytes differ.
+
+An atom's bytes are, little-endian:
+
+```
+u8 'a' or 'r' | u32 path length | each key: u32 length, bytes | tag: u32 length, bytes |
+(add only) value: u32 length, bytes
+```
+
+and its id is `SHA-256("voidpalabra/v<CANON_VERSION>/atom/" ‖ 0x00 ‖ atom bytes)`, 32
+bytes.
+
+The set a session ranges over is the atoms of the **exportable** document (§11.5),
+together with atoms the device holds that the peer has itself listed in a range message
+(it knows them already). It MUST NOT include any other atom: a fingerprint over an atom
+the export set withholds would reveal it. The second part is what lets two devices that
+share different things agree: without it, a device that withholds what its peer shares
+could never hold an equal set.
+
+The set's **digest** is the lowercase hex of its whole-space fingerprint (§11.10.2,
+before truncation). In a reconciling session, `ack` and `refuse` carry it: `ack` with a
+digest equal to the receiver's own means the two sets are equal.
+
+#### 11.10.2 The range message
+
+Ids are ordered bytewise. A message is a sequence of **parts** that partition the id
+space: the first starts at the bottom, each ends at its `upper` bound (exclusive) where
+the next begins, and the last runs to the top. Bytes, little-endian:
+
+```
+u8 version (1) | u32 part count (at least 1) | parts
+part: u8 mode | u8 flags (bit 0: runs to the end) |
+      [u8 n in 1..32, then n bytes: the upper bound, if not to the end] |
+      mode 1: the fingerprint, 16 bytes | mode 2: u32 count, then count ids of 32 bytes
+```
+
+Mode 0 is a **skip** (nothing to say), mode 1 a **fingerprint**, mode 2 an **id list**:
+every id the sender holds in the range. A range's fingerprint is the first 16 bytes of
+
+```
+SHA-256("voidpalabra/range/1" ‖ 0x00 ‖ u32 count ‖ the ids in the range, in order)
+```
+
+A receiver MUST refuse a message whole if: the version is not 1; the part count is 0,
+over its limit, or more than the remaining bytes could hold; a mode or flag is unknown;
+any part but the last runs to the end, or the last does not; a bound is 0 or over 32
+bytes, or not strictly greater than the bound before it; any count exceeds the bytes
+present or the receiver's id limit; listed ids are not strictly ascending or fall outside
+their range; or bytes follow the last part.
+
+**Answering**, part by part, from the receiver's current set:
+
+| incoming | answer |
+|---|---|
+| skip | skip |
+| fingerprint equal to mine | skip |
+| fingerprint differing, and I hold at most 16 ids in the range | my id list for the range |
+| fingerprint differing, more ids | split my ids in the range into min(16, count) runs of equal count, and send each run's fingerprint; an inner bound is the shortest prefix of a run's first id that sorts above the previous id |
+| id list | skip; and now I know both sides of the range: what I lack (ask with `need`) and what the peer lacks (send as `delta`) |
+
+Adjacent skips are merged. A receiver whose reply would exceed the peer's limits MUST
+answer the ranges it cannot split or list as skips (**deferred**) rather than echo them:
+two sides out of budget would otherwise return the same ranges forever. A deferred range
+is found again by the next opening.
+
+An **opening** is a message of one fingerprint over the whole space. A peer sends one
+when its digest differs from the last one acknowledged (immediately, or after coalescing
+as in §11.3) and again after the resend interval until acknowledged. A receiver whose set
+has that fingerprint MUST answer with `ack` and its digest, and both sides then hold equal
+sets. Every message is answered from the current set alone, with no memory of the
+exchange, so a lost message costs only the time until the next opening.
+
+#### 11.10.3 Moving atoms
+
+A `need` asks for atoms by id. The receiver answers with `delta` frames carrying those
+atoms it holds **in its exportable document**, and nothing for the rest. A `delta` is a
+document (`{"palabra": 1, …}`) composed of atoms, with the sender's set digest in
+`digest`. The receiver validates (§5.6) and merges (§5.7) it exactly as it would a `doc`,
+and on failure answers `refuse` with that digest and a reason. A sender does not open
+again while its digest is the one refused. A peer MAY ask for an atom again after the
+resend interval.
+
+What a delta reveals is what whole-state exchange revealed, and less: only atoms of the
+exportable document travel, and only to a peer that lacks them.

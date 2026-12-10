@@ -395,6 +395,13 @@ Recall last heard app_data for a destination hash.
 							CRITICAL("This may indicate an attempt to modify network paths, or a random hash collision. The announce was rejected.");
 							return false;
 						}
+						// VOIDPALABRA PATCH (stale announce data): the announce handler reads app
+						// data back from this store, not from the packet, so a destination that
+						// changed its app data was heard with its FIRST data for ever. Remember
+						// again when it changed, as the reference does on every announce.
+						else if (app_data != identity_entry._app_data) {
+							remember(packet.get_hash(), destination_hash, public_key, app_data);
+						}
 					}
 					else {
 						// DIVERGENCE: To lessen flash wear, only adding known destination if it's not already known
