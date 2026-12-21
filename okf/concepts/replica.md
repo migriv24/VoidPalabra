@@ -59,6 +59,17 @@ Otherwise every idle tick grows the metadata and two peers trade phantom changes
 with each other indefinitely. Asserted across ten idle ticks, and pinned by a
 conformance vector.
 
+That holds for a rune that has **arrived in part**, too (2026-12-20). Range
+reconciliation sends atoms in batches, and a host splices what has arrived
+after each one; until a rune's `spirit.name`, `glyph`, a facet or `placement`
+arrives, flatten shows that field as null. Observing that null over a rune
+this replica already held, where that field has nothing live, records nothing.
+Before, it was this replica's own write, it raced the creator's value, and
+null, the lowest value, was the one shown: a rune that came in two batches
+could lose its name. A rune observed into existence here still writes every
+fixed field, null included, which is what the conformance vectors pin.
+`a_rune_that_arrived_in_parts_round_trips` in `tests/replica_test.cpp`.
+
 # What a removal records
 
 A removal retires the thing's presence **and records every live tag beneath it** —

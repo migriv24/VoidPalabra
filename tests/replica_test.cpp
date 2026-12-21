@@ -246,6 +246,52 @@ void observing_its_own_output_records_nothing() {
           "peers trade phantom changes");
 }
 
+/* A rune can arrive in parts: range reconciliation sends a replica's atoms in
+ * batches, and a host splices what has arrived after each one. Until its
+ * `spirit.name` or a facet arrives, flatten shows that field as null. Observing
+ * that null must record nothing; otherwise it is this replica's own write, it
+ * races the creator's real value when that arrives, and null, the lowest
+ * value, wins: a rune that arrived in two batches loses its name. Found by Void
+ * Hormiga, 2026-12-20, through Void Hammer's "a splice did not round-trip". */
+void a_rune_that_arrived_in_parts_round_trips() {
+    g_current = "a_rune_that_arrived_in_parts_round_trips";
+    Replica a = make(kIdA), b = make(kIdB);
+    observe(a, state("{\"spirit\":{\"id\":\"rune_1\",\"name\":\"bob\"},\"glyph\":\"text\","
+                     "\"facets\":{\"who\":\"\",\"what\":\"\",\"when\":\"\",\"where\":\"\",\"why\":\"\",\"how\":\"\"},"
+                     "\"content\":{\"body\":\"hi\"}}"));
+    // the first batch: everything but the name and one facet
+    Doc part;
+    part.root = cJSON_Duplicate(a.doc().root, 1);
+    cJSON* fields = cJSON_GetObjectItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(part.root, "mantles"), "notes"),
+                                                "runes"),
+                            "rune_1"),
+        "fields");
+    check(fields != nullptr, "the rune's fields are where this test expects them");
+    if (!fields) return;
+    cJSON_DeleteItemFromObject(fields, "spirit.name");
+    cJSON_DeleteItemFromObject(fields, "facets.when");
+    std::string why;
+    check(b.merge(part, &why) == MergeResult::ok, "the first batch merges: " + why);
+    check(shows_rune(b, "rune_1"), "the rune shows after the first batch");
+
+    // the host splices what it shows and observes it back: nothing is new
+    std::uint64_t before = b.issued();
+    Doc f = b.flatten();
+    Replica::Observed o = b.observe(f.root);
+    check(o.ok && o.changes == 0, "observing a rune that arrived in part recorded " + std::to_string(o.changes) +
+                                      " change(s)");
+    check(b.issued() == before, "no tags minted for fields that have not arrived");
+
+    // the rest arrives: the creator's values stand, and nobody is asked
+    check(b.merge(a.doc(), &why) == MergeResult::ok, "the rest merges: " + why);
+    check(b.conflicts().empty(), "the late fields are not a conflict");
+    Doc g = b.flatten();
+    cJSON* r1 = cJSON_GetObjectItem(cJSON_GetObjectItem(g.root, "mantles"), "notes");
+    (void)r1;
+    check(shown(b) == shown(a), "both replicas show one document");
+}
+
 void observing_does_not_resolve_a_conflict() {
     g_current = "observing_does_not_resolve_a_conflict";
     /* Two devices edit one field. Each is shown ONE of the two values. If observing
@@ -658,6 +704,7 @@ int main() {
 
     observing_its_own_output_records_nothing();
     observing_does_not_resolve_a_conflict();
+    a_rune_that_arrived_in_parts_round_trips();
     choosing_the_other_value_is_an_edit();
     resolve_chooses_the_shown_value_on_purpose();
     a_stale_resolution_is_refused();

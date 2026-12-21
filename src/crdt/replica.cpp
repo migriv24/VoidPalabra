@@ -183,11 +183,20 @@ public:
 
     /* Rule 1 of replica.hpp: a value equal to what `flatten` showed is not an edit,
      * even when the register holds more than one value. */
-    void sync_register(const Path& p, const std::string& field, const std::string* value) {
+    /* `absent_shows_null`: a fixed field (a rune's name, glyph, facets,
+     * placement) of a rune this replica ALREADY HELD, with nothing live, is
+     * SHOWN as null by flatten, so null observed over it is what was shown,
+     * not an edit (rule 2). It has nothing live when its register has not
+     * arrived yet: a rune that came in two batches (Void Hormiga, 2026-12-20).
+     * A rune observed into existence here still writes every fixed field,
+     * null included, as the conformance vectors pin. */
+    void sync_register(const Path& p, const std::string& field, const std::string* value,
+                       bool absent_shows_null = false) {
         Live l = resolve(node(p), policy_.lookup(field));
         bool had = !l.values.empty();
         if (value) {
             if (had && l.values[0] == *value) return;
+            if (!had && absent_shows_null && *value == as_text(nullptr)) return;
             OrSet before = load(p), after = before;
             write(after, mint(), *value);
             store(p, before, after);
@@ -295,19 +304,21 @@ void optional_field(Editor& e, const Path& fields, const char* name, const cJSON
     }
 }
 
-void fixed_field(Editor& e, const Path& fields, const std::string& name, const cJSON* v) {
+void fixed_field(Editor& e, const Path& fields, const std::string& name, const cJSON* v,
+                 bool absent_shows_null = false) {
     std::string bytes = as_text(v);  // absent encodes as null, as `enrich` writes it
-    e.sync_register(join_path(fields, {name}), name, &bytes);
+    e.sync_register(join_path(fields, {name}), name, &bytes, absent_shows_null);
 }
 
 void observe_rune(Editor& e, const Path& base, const cJSON* r) {
+    const bool held = e.live(base);  // received before, perhaps only in part
     e.make_present(base, "1");
     Path fields = join_path(base, {"fields"});
-    fixed_field(e, fields, "spirit.name", get(get(r, "spirit"), "name"));
-    fixed_field(e, fields, "glyph", get(r, "glyph"));
+    fixed_field(e, fields, "spirit.name", get(get(r, "spirit"), "name"), held);
+    fixed_field(e, fields, "glyph", get(r, "glyph"), held);
     for (const char* k : kFacets)
-        fixed_field(e, fields, std::string("facets.") + k, get(get(r, "facets"), k));
-    fixed_field(e, fields, "placement", get(r, "placement"));
+        fixed_field(e, fields, std::string("facets.") + k, get(get(r, "facets"), k), held);
+    fixed_field(e, fields, "placement", get(r, "placement"), held);
     optional_field(e, fields, "relations", get(r, "relations"));
 
     const cJSON* content = get(r, "content");

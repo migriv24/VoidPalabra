@@ -1,5 +1,33 @@
 # Bundle Update Log
 
+## 2026-12-20 — A rune that arrives in parts no longer loses its name
+
+Found from Void Hormiga, whose author allowed changes here: once a station
+edited its own copy, a member's merge with it showed a `values` conflict on one
+empty facet of the member's newest rune, Void Hammer warned *"a splice did not
+round-trip"*, and once the rune arrived with no name.
+
+- **Cause:** range reconciliation sends atoms in batches, and Void Hammer
+  splices what has arrived after each merge. A rune whose `present` arrived
+  but whose `spirit.name` (or a facet, the glyph, the placement) had not yet
+  is flattened with that field null. `observe` then saw null over a register
+  with nothing live, and `sync_register` wrote it: the receiving replica's own
+  null, concurrent with the creator's value. When that value arrived it was a
+  conflict, and flatten showed null, the lowest. That broke rule 2
+  ([replica](/concepts/replica.md)): `observe(flatten())` recorded changes.
+- **Fix** (`src/crdt/replica.cpp`): for a rune the replica already held, a
+  fixed field with nothing live takes null as what was shown and records
+  nothing. A rune observed into existence still writes every fixed field,
+  null included: the first version of the fix skipped those too and the
+  conformance vectors caught it ("one rune observed" and nine others), so the
+  bytes on the wire are unchanged.
+- **Test:** `a_rune_that_arrived_in_parts_round_trips` (replica_test, 533
+  checks): a rune merged without its name and one facet observes back with no
+  change and no tag, and the late fields are no conflict. It failed four
+  checks before the fix. All 31 tests pass, conformance included.
+- **Measured in Void Hormiga's end-to-end station test:** round-trip warnings
+  and conflicts in 9 of 10 runs before, 0 of 4 after.
+
 ## 2026-12-08 — Bounds for a node anyone can reach (from Hormiga's security review)
 
 Void Hormiga reviewed its server before it faces the internet, with a swarm of
